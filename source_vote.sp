@@ -154,7 +154,7 @@ public Action ReportReminderTimer(Handle timer)
 bool gvf_Hooked_L4D2_VersusMatchFinished    = false;
 bool gvf_Hooked_L4D2_RoundEndSurvival       = false;
 bool gvf_Hooked_L4D2_VersusRematchStart     = false;
-bool gvf_Hooked_L4D2_FinaleStart            = false;
+bool gvf_Hooked_L4D2_FinaleVehicleLeaving              = false;
 bool gvf_Hooked_L4D2_SurvivalVersusRoundEnd = false;
 bool gvf_Hooked_NMRIH_PlayerDeath           = false;
 bool gvf_Hooked_NMRIH_PlayerSpawn           = false;
@@ -581,7 +581,7 @@ void ReadConfigs()
         SafeUnhook("versus_match_finished", RoundEndBasic, EventHookMode_Post, gvf_Hooked_L4D2_VersusMatchFinished);
         SafeUnhook("round_end", RoundEndSurvival, EventHookMode_Post, gvf_Hooked_L4D2_RoundEndSurvival);
         SafeUnhook("round_end", RoundEndSurvivalVersus, EventHookMode_Post, gvf_Hooked_L4D2_SurvivalVersusRoundEnd);
-        SafeUnhook("finale_start", RoundEndBasic, EventHookMode_Post, gvf_Hooked_L4D2_FinaleStart);
+        SafeUnhook("finale_vehicle_leaving", RoundEndBasic, EventHookMode_Post, gvf_Hooked_L4D2_FinaleVehicleLeaving);
         SafeUnhook("player_death", OnPlayerDeath, EventHookMode_Post, gvf_Hooked_NMRIH_PlayerDeath);
         SafeUnhook("player_spawn", OnPlayerSpawn, EventHookMode_Post, gvf_Hooked_NMRIH_PlayerSpawn);
         SafeUnhook("extraction_complete", RoundEndBasic, EventHookMode_Post, gvf_Hooked_NMRIH_ExtractionComplete);
@@ -611,9 +611,10 @@ void ReadConfigs()
                 PrintToServer("[SourceVote] survival detected");
                 SafeHook("round_end", RoundEndSurvival, EventHookMode_Post, gvf_Hooked_L4D2_RoundEndSurvival);
             }
-            else if (StrEqual(gv_Gamemode, "coop")) {
-                PrintToServer("[SourceVote] coop detected");
-                SafeHook("finale_start", RoundEndBasic, EventHookMode_Post, gvf_Hooked_L4D2_FinaleStart);
+            else if (StrEqual(gv_Gamemode, "coop") || StrEqual(gv_Gamemode, "realism")) {
+                PrintToServer("[SourceVote] %s detected", gv_Gamemode);
+                // finale_vehicle_leaving fires when the rescue vehicle leaves with the survivors
+                SafeHook("finale_vehicle_leaving", RoundEndBasic, EventHookMode_Post, gvf_Hooked_L4D2_FinaleVehicleLeaving);
             }
             else
                 PrintToServer("[SourceVote] Unsuported gv_Gamemode: %s", gv_Gamemode);
