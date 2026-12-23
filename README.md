@@ -56,6 +56,12 @@ To view userid you can use the command ``status`` in game console
 ## Report
 ``!report`` opens a menu for any player to report another player, the report is appended to ``sm_cvar sourceVoteReportFile "cfg/reports.cfg"``.
 
+Each report is one line:
+```
+// Game: left4dead2, Map: c1m1_hotel, Reported: Player (STEAM_1:0:123), Reported By: Other (STEAM_1:1:456), Reason: Griefing, Date: 2026-01-31 20:15:00
+```
+Automatic reports use ``SourceVote (Auto)`` as the reporter.
+
 A chat reminder about the ``!report`` command is broadcast every ``sourceVoteReportReminderMinutes`` (default 30) minutes.
 
 To disable the reminder: ``sm_cvar sourceVoteDisableReportReminder 1``

@@ -1472,28 +1472,13 @@ void ExecuteReport(int client, int reportedClient, const char[] reason)
     GetClientName(client, reportingName, sizeof(reportingName));
     GetClientAuthId(client, AuthId_Steam2, reportingSteamId, sizeof(reportingSteamId), true);
 
-    char reportedName[MAX_NAME_LENGTH];
-    char reportedSteamId[32];
-    GetClientName(reportedClient, reportedName, sizeof(reportedName));
-    GetClientAuthId(reportedClient, AuthId_Steam2, reportedSteamId, sizeof(reportedSteamId), true);
+    char reportedBy[MAX_NAME_LENGTH + 40];
+    Format(reportedBy, sizeof(reportedBy), "%s (%s)", reportingName, reportingSteamId);
 
-    Handle file;
-    if (!FileExists(gv_ReportPath))
-        file = OpenFile(gv_ReportPath, "w");
+    if (WriteReport(reportedBy, reportedClient, reason))
+        PrintToChat(client, "[SourceVote] Player reported. Reason: %s", reason);
     else
-        file = OpenFile(gv_ReportPath, "a");
-
-    if (file == INVALID_HANDLE)
-    {
-        PrintToServer("[SourceVote] Failed to open file: %s", gv_ReportPath);
-        PrintToServer("[SourceVote] FileExists=%d", FileExists(gv_ReportPath));
-        return;
-    }
-
-    WriteFileLine(file, "%s:%s,%s:%s,%s", reportingName, reportingSteamId, reportedName, reportedSteamId, reason);
-    CloseHandle(file);
-
-    PrintToChat(client, "[SourceVote] Player reported. Reason: %s", reason);
+        PrintToChat(client, "[SourceVote] Failed to save the report.");
 }
 
 void ExecuteAutoReport(int reportedClient, const char[] reason)
@@ -1501,10 +1486,24 @@ void ExecuteAutoReport(int reportedClient, const char[] reason)
     if (!IsValidClient(reportedClient))
         return;
 
+    WriteReport("SourceVote (Auto)", reportedClient, reason);
+}
+
+bool WriteReport(const char[] reportedBy, int reportedClient, const char[] reason)
+{
     char reportedName[MAX_NAME_LENGTH];
     char reportedSteamId[32];
     GetClientName(reportedClient, reportedName, sizeof(reportedName));
     GetClientAuthId(reportedClient, AuthId_Steam2, reportedSteamId, sizeof(reportedSteamId), true);
+
+    char date[32];
+    FormatTime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", GetTime());
+
+    char game[64];
+    GetGameFolderName(game, sizeof(game));
+
+    char map[PLATFORM_MAX_PATH];
+    GetCurrentMap(map, sizeof(map));
 
     Handle file;
     if (!FileExists(gv_ReportPath))
@@ -1516,11 +1515,13 @@ void ExecuteAutoReport(int reportedClient, const char[] reason)
     {
         PrintToServer("[SourceVote] Failed to open file: %s", gv_ReportPath);
         PrintToServer("[SourceVote] FileExists=%d", FileExists(gv_ReportPath));
-        return;
+        return false;
     }
 
-    WriteFileLine(file, "SourceVote (Auto):SERVER,%s:%s,%s", reportedName, reportedSteamId, reason);
+    WriteFileLine(file, "// Game: %s, Map: %s, Reported: %s (%s), Reported By: %s, Reason: %s, Date: %s",
+                  game, map, reportedName, reportedSteamId, reportedBy, reason, date);
     CloseHandle(file);
+    return true;
 }
 // #endregion Report
 //
