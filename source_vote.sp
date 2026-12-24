@@ -14,6 +14,11 @@ bool   gv_NMRIH_IsDeadPlayer[MAXPLAYERS];
 int    gv_NMRIH_PlayerTokens[MAXPLAYERS];
 bool   gv_NMRIH_IsPracticing = true;
 Handle gv_VoteTimer          = null;
+bool   gv_FinaleVoteActive   = false;       // Vote opened during the finale, without time limit
+bool   gv_FinaleEnded        = false;       // Survivors already won this map, ignore the remaining finale events
+bool   gv_HasVoted[MAXPLAYERS + 1];         // Players that already voted in the current map vote
+bool   gv_VoteMenuShown[MAXPLAYERS + 1];    // Players that already received the menu in the current map vote
+Menu   gv_VoteMenus[MAXPLAYERS + 1];        // Map vote menu open for each client
 
 // #region Griefing Vote (NMRIH)
 float  gv_NMRIH_KillTimestamps[MAXPLAYERS][2];
@@ -34,6 +39,8 @@ bool   gv_ShouldDebug = false;
 int    gv_MapCount    = 0;
 char   gv_MapCodes[99][64];
 char   gv_MapNames[99][64];
+int    gv_EarlyVoteMapCount = 0;
+char   gv_EarlyVoteMaps[99][64];    // Maps that open the vote when the survivors leave the safe area
 char   gv_BanPath[PLATFORM_MAX_PATH];
 char   gv_VotePath[PLATFORM_MAX_PATH];
 char   gv_ReportPath[PLATFORM_MAX_PATH];
@@ -160,6 +167,14 @@ bool gvf_Hooked_L4D2_VersusMatchFinished    = false;
 bool gvf_Hooked_L4D2_RoundEndSurvival       = false;
 bool gvf_Hooked_L4D2_VersusRematchStart     = false;
 bool gvf_Hooked_L4D2_FinaleVehicleLeaving              = false;
+bool gvf_Hooked_L4D2_FinaleVehicleReady     = false;
+bool gvf_Hooked_L4D2_MissionLost            = false;
+bool gvf_Hooked_L4D2_FinaleEscapeStart      = false;
+bool gvf_Hooked_L4D2_GauntletFinaleStart    = false;
+bool gvf_Hooked_L4D2_FinaleWin              = false;
+bool gvf_Hooked_L4D2_LeftSafeArea           = false;
+bool gvf_Hooked_L4D2_FinaleStart            = false;
+bool gvf_Hooked_L4D2_FinaleVehicleIncoming  = false;
 bool gvf_Hooked_L4D2_SurvivalVersusRoundEnd = false;
 bool gvf_Hooked_NMRIH_PlayerDeath           = false;
 bool gvf_Hooked_NMRIH_PlayerSpawn           = false;
@@ -206,6 +221,10 @@ void ReadConfigs()
                 WriteFileLine(file, "        \"4\"  \"The Parish\"");
                 WriteFileLine(file, "    }");
                 WriteFileLine(file, "");
+                WriteFileLine(file, "    \"earlyVoteMaps\"");
+                WriteFileLine(file, "    {");
+                WriteFileLine(file, "        \"0\"  \"c7m3_port\"");
+                WriteFileLine(file, "    }");
                 WriteFileLine(file, "}");
             }
             else if (StrEqual(gv_Game, "nmrih")) {
@@ -577,6 +596,27 @@ void ReadConfigs()
             PrintToServer("[SourceVote] WARNING: mapNames section not found in config! Disabling map vote.");
             gv_MapCount = 0;
         }
+
+        gv_EarlyVoteMapCount = 0;
+        if (kv.JumpToKey("earlyVoteMaps"))
+        {
+            for (int i = 0; i < sizeof(gv_EarlyVoteMaps); i++)
+            {
+                char key[8];
+                Format(key, sizeof(key), "%d", i);
+                kv.GetString(key, gv_EarlyVoteMaps[i], 64);
+                if (gv_EarlyVoteMaps[i][0] == '\0') break;
+
+                gv_EarlyVoteMapCount++;
+            }
+            kv.GoBack();
+        }
+        else {
+            // Configurations created before this option, The Sacrifice has no rescue vehicle
+            strcopy(gv_EarlyVoteMaps[0], 64, "c7m3_port");
+            gv_EarlyVoteMapCount = 1;
+        }
+        PrintToServer("[SourceVote] Early Vote Maps Loaded: %d", gv_EarlyVoteMapCount);
     }
     // #endregion Configuration Load
 
@@ -586,7 +626,15 @@ void ReadConfigs()
         SafeUnhook("versus_match_finished", RoundEndBasic, EventHookMode_Post, gvf_Hooked_L4D2_VersusMatchFinished);
         SafeUnhook("round_end", RoundEndSurvival, EventHookMode_Post, gvf_Hooked_L4D2_RoundEndSurvival);
         SafeUnhook("round_end", RoundEndSurvivalVersus, EventHookMode_Post, gvf_Hooked_L4D2_SurvivalVersusRoundEnd);
-        SafeUnhook("finale_vehicle_leaving", RoundEndBasic, EventHookMode_Post, gvf_Hooked_L4D2_FinaleVehicleLeaving);
+        SafeUnhook("finale_vehicle_ready", OnFinaleShowVote, EventHookMode_Post, gvf_Hooked_L4D2_FinaleVehicleReady);
+        SafeUnhook("finale_escape_start", OnFinaleShowVote, EventHookMode_Post, gvf_Hooked_L4D2_FinaleEscapeStart);
+        SafeUnhook("gauntlet_finale_start", OnGauntletFinaleStart, EventHookMode_Post, gvf_Hooked_L4D2_GauntletFinaleStart);
+        SafeUnhook("player_left_safe_area", OnPlayerLeftSafeArea, EventHookMode_Post, gvf_Hooked_L4D2_LeftSafeArea);
+        SafeUnhook("finale_vehicle_leaving", OnFinaleEnd, EventHookMode_Post, gvf_Hooked_L4D2_FinaleVehicleLeaving);
+        SafeUnhook("finale_win", OnFinaleEnd, EventHookMode_Post, gvf_Hooked_L4D2_FinaleWin);
+        SafeUnhook("mission_lost", OnMissionLost, EventHookMode_Post, gvf_Hooked_L4D2_MissionLost);
+        SafeUnhook("finale_start", OnFinaleLogOnly, EventHookMode_Post, gvf_Hooked_L4D2_FinaleStart);
+        SafeUnhook("finale_vehicle_incoming", OnFinaleLogOnly, EventHookMode_Post, gvf_Hooked_L4D2_FinaleVehicleIncoming);
         SafeUnhook("player_death", OnPlayerDeath, EventHookMode_Post, gvf_Hooked_NMRIH_PlayerDeath);
         SafeUnhook("player_spawn", OnPlayerSpawn, EventHookMode_Post, gvf_Hooked_NMRIH_PlayerSpawn);
         SafeUnhook("extraction_complete", RoundEndBasic, EventHookMode_Post, gvf_Hooked_NMRIH_ExtractionComplete);
@@ -618,8 +666,17 @@ void ReadConfigs()
             }
             else if (StrEqual(gv_Gamemode, "coop") || StrEqual(gv_Gamemode, "realism")) {
                 PrintToServer("[SourceVote] %s detected", gv_Gamemode);
-                // finale_vehicle_leaving fires when the rescue vehicle leaves with the survivors
-                SafeHook("finale_vehicle_leaving", RoundEndBasic, EventHookMode_Post, gvf_Hooked_L4D2_FinaleVehicleLeaving);
+                // The first event available opens the vote, it ends when the survivors win
+                // and is cancelled if they lose
+                SafeHook("finale_vehicle_ready", OnFinaleShowVote, EventHookMode_Post, gvf_Hooked_L4D2_FinaleVehicleReady);
+                SafeHook("finale_escape_start", OnFinaleShowVote, EventHookMode_Post, gvf_Hooked_L4D2_FinaleEscapeStart);
+                SafeHook("gauntlet_finale_start", OnGauntletFinaleStart, EventHookMode_Post, gvf_Hooked_L4D2_GauntletFinaleStart);
+                SafeHook("player_left_safe_area", OnPlayerLeftSafeArea, EventHookMode_Post, gvf_Hooked_L4D2_LeftSafeArea);
+                SafeHook("finale_vehicle_leaving", OnFinaleEnd, EventHookMode_Post, gvf_Hooked_L4D2_FinaleVehicleLeaving);
+                SafeHook("finale_win", OnFinaleEnd, EventHookMode_Post, gvf_Hooked_L4D2_FinaleWin);
+                SafeHook("mission_lost", OnMissionLost, EventHookMode_Post, gvf_Hooked_L4D2_MissionLost);
+                SafeHook("finale_start", OnFinaleLogOnly, EventHookMode_Post, gvf_Hooked_L4D2_FinaleStart);
+                SafeHook("finale_vehicle_incoming", OnFinaleLogOnly, EventHookMode_Post, gvf_Hooked_L4D2_FinaleVehicleIncoming);
             }
             else
                 PrintToServer("[SourceVote] Unsuported gv_Gamemode: %s", gv_Gamemode);
@@ -648,8 +705,9 @@ void SafeHook(const char[] event, EventHook callback, EventHookMode mode, bool& 
 {
     if (!state)
     {
-        HookEventEx(event, callback, mode);
-        state = true;
+        state = HookEventEx(event, callback, mode);
+        if (!state)
+            PrintToServer("[SourceVote] WARNING: event not available in this game: %s", event);
     }
 }
 
@@ -889,6 +947,7 @@ public void OnPluginStart()
     RegConsoleCmd("startkick", CommandKick, "Kick someone");
     RegConsoleCmd("sourcevotereload", CommandSourceVoteReload, "Reload Cvars and Configs");
     RegConsoleCmd("report", CommandReport, "Report a player");
+    RegConsoleCmd("mapvote", CommandMapVote, "Open the map vote menu while a vote is running");
 
     PrintToServer("[SourceVote] initialized");
 }
@@ -896,6 +955,11 @@ public void OnPluginStart()
 public void OnMapStart()
 {
     gv_NMRIH_IsPracticing = true;
+
+    // The vote timer does not survive the map change
+    gv_VoteTimer          = null;
+    gv_FinaleVoteActive   = false;
+    gv_FinaleEnded        = false;
 }
 
 public void OnClientPutInServer(int client)
@@ -936,6 +1000,9 @@ public OnServerEnterHibernation()
         KillTimer(gv_VoteTimer);
         gv_VoteTimer = null;
     }
+
+    gv_FinaleVoteActive = false;
+    CloseVoteMenus();
 
     if (gv_GriefingVoteTimer != null)
     {
@@ -1042,6 +1109,28 @@ public Action Votebacktolobby_Protection(int client, const char[] command, int a
 //
 // #region Commands
 //
+public Action CommandMapVote(int client, int args)
+{
+    if (!IsValidClient(client))
+        return Plugin_Handled;
+
+    if (!gv_FinaleVoteActive && gv_VoteTimer == null)
+    {
+        PrintToChat(client, "[SourceVote] There is no map vote running.");
+        return Plugin_Handled;
+    }
+
+    if (gv_HasVoted[client])
+    {
+        PrintToChat(client, "[SourceVote] You already voted.");
+        return Plugin_Handled;
+    }
+
+    ShowVoteMenu(client, gv_FinaleVoteActive ? MENU_TIME_FOREVER : gv_SecondsToVote);
+
+    return Plugin_Handled;
+}
+
 public Action CommandStartVote(int client, int args)
 {
     if (client != 0 && !IsValidClient(client))
@@ -1555,6 +1644,129 @@ public void RoundEndBasic(Event event, const char[] name, bool dontBroadcast)
 }
 
 // #region Left 4 Dead 2
+void LogFinaleEvent(const char[] name)
+{
+    if (!gv_ShouldDebug)
+        return;
+
+    char currentMap[64];
+    GetCurrentMap(currentMap, sizeof(currentMap));
+    PrintToServer("[SourceVote-Finale] %s fired on %s at %.1f, vote active: %b", name, currentMap, GetGameTime(), gv_FinaleVoteActive);
+}
+
+bool IsEarlyVoteMap()
+{
+    char currentMap[64];
+    GetCurrentMap(currentMap, sizeof(currentMap));
+
+    for (int i = 0; i < gv_EarlyVoteMapCount; i++)
+    {
+        if (StrEqual(gv_EarlyVoteMaps[i], currentMap, false))
+            return true;
+    }
+    return false;
+}
+
+// showMenu: display the menu once to each player, otherwise only warn about !mapvote
+void OpenFinaleVote(bool showMenu)
+{
+    if (gv_FinaleEnded || gv_VoteTimer != null)
+        return;
+
+    if (!gv_FinaleVoteActive)
+    {
+        GenerateMapVote();
+        gv_FinaleVoteActive = true;
+
+        PrintToChatAll("[SourceVote] The next map vote is open, type !mapvote to vote.");
+    }
+
+    if (!showMenu)
+        return;
+
+    for (int i = 1; i <= MaxClients; i++)
+    {
+        if (!IsValidClient(i) || gv_HasVoted[i] || gv_VoteMenuShown[i])
+            continue;
+
+        ShowVoteMenu(i, MENU_TIME_FOREVER);
+    }
+}
+
+// Rescue vehicle is ready or the escape started
+public void OnFinaleShowVote(Event event, const char[] name, bool dontBroadcast)
+{
+    LogFinaleEvent(name);
+    OpenFinaleVote(true);
+}
+
+// Fires at the beginning of the run, so the menu is not displayed automatically
+public void OnGauntletFinaleStart(Event event, const char[] name, bool dontBroadcast)
+{
+    LogFinaleEvent(name);
+
+    // The Parish is not supported for now
+    char currentMap[64];
+    GetCurrentMap(currentMap, sizeof(currentMap));
+    if (StrEqual(currentMap, "c5m5_bridge", false))
+        return;
+
+    OpenFinaleVote(false);
+}
+
+public void OnPlayerLeftSafeArea(Event event, const char[] name, bool dontBroadcast)
+{
+    if (gv_FinaleVoteActive || !IsEarlyVoteMap())
+        return;
+
+    LogFinaleEvent(name);
+    OpenFinaleVote(false);
+}
+
+// Fires for finale_vehicle_leaving and finale_win, only the first one counts
+public void OnFinaleEnd(Event event, const char[] name, bool dontBroadcast)
+{
+    LogFinaleEvent(name);
+
+    if (gv_FinaleEnded)
+        return;
+    gv_FinaleEnded = true;
+
+    if (gv_FinaleVoteActive)
+    {
+        VoteFinish(null);
+        return;
+    }
+
+    // A timed vote is already running
+    if (gv_VoteTimer != null)
+        return;
+
+    // No previous event opened the vote, start it now
+    GenerateMapVote();
+
+    InitMapVote();
+}
+
+public void OnFinaleLogOnly(Event event, const char[] name, bool dontBroadcast)
+{
+    LogFinaleEvent(name);
+}
+
+public void OnMissionLost(Event event, const char[] name, bool dontBroadcast)
+{
+    LogFinaleEvent(name);
+
+    if (!gv_FinaleVoteActive)
+        return;
+
+    gv_FinaleVoteActive = false;
+    CloseVoteMenus();
+
+    PrintToServer("[SourceVote] Survivors lost, map vote cancelled");
+    PrintToChatAll("[SourceVote] Map vote cancelled.");
+}
+
 public void RoundEndSurvival(Event event, const char[] name, bool dontBroadcast)
 {
     int reason = event.GetInt("reason");
@@ -1684,6 +1896,8 @@ public bool OnClientConnect(int client, char[] rejectmsg, int maxlen)
 
 public void OnClientDisconnect(int client)
 {
+    gv_HasVoted[client]                = false;
+    gv_VoteMenuShown[client]           = false;
     gv_NMRIH_IsDeadPlayer[client]      = false;
     gv_NMRIH_KillTimestamps[client][0] = 0.0;
     gv_NMRIH_KillTimestamps[client][1] = 0.0;
@@ -1883,6 +2097,11 @@ public void GenerateMapVote()
         gv_AvailableMapIndexesVotes[i] = -1;
         gv_Votes[i]                    = 0;
     }
+    for (int i = 0; i < sizeof(gv_HasVoted); i++)
+    {
+        gv_HasVoted[i]      = false;
+        gv_VoteMenuShown[i] = false;
+    }
 
     if (gv_ShouldDebug)
         PrintToServer("[SourceVote] Cleaned votes variables");
@@ -1930,83 +2149,36 @@ public void GenerateMapVote()
         PrintToServer("[SourceVote] Maps randomized");
 }
 
-public void InitMapVote()
+void CloseVoteMenus()
 {
-    // Get all online players
-    int onlinePlayers[MAXPLAYERS];
-    GetOnlinePlayers(onlinePlayers, sizeof(onlinePlayers));
-
-    // Send the same menu with the selected maps to each online player
-    for (int i = 0; i <= MaxClients; i++)
+    for (int i = 1; i <= MaxClients; i++)
     {
-        int client = onlinePlayers[i];
-        if (client == 0) break;
+        // The menu is deleted and cleared in VoteMenuHandler (MenuAction_End)
+        if (gv_VoteMenus[i] != null)
+            gv_VoteMenus[i].Cancel();
+    }
+}
 
-        WarnShowPluginMessagesDisabled(client);
+void ShowVoteMenu(int client, int time)
+{
+    WarnShowPluginMessagesDisabled(client);
 
-        Menu menu = new Menu(VoteMenuHandler);
-        menu.SetTitle("Map Vote");
+    Menu menu = new Menu(VoteMenuHandler);
+    menu.SetTitle("Map Vote");
 
-        for (int j = 0; j < MAX_VOTE_MAPS; j++)
+    for (int j = 0; j < MAX_VOTE_MAPS; j++)
+    {
+        // Generate Rematch
+        if (j == 0)
         {
-            // Generate Rematch
-            if (j == 0)
+            // Left 4 Dead 2 Handling
+            if (StrEqual("left4dead2", gv_Game))
             {
-                // Left 4 Dead 2 Handling
-                if (StrEqual("left4dead2", gv_Game))
+                // Survival Versus create the Rematch button
+                if ((StrEqual(gv_Gamemode, "mutation15") || StrEqual(gv_Gamemode, "scavenge") || StrEqual(gv_Gamemode, "survival") || StrEqual(gv_Gamemode, "versus")) && gv_MapCount >= MAX_VOTE_MAPS)
                 {
-                    // Survival Versus create the Rematch button
-                    if ((StrEqual(gv_Gamemode, "mutation15") || StrEqual(gv_Gamemode, "scavenge") || StrEqual(gv_Gamemode, "survival") || StrEqual(gv_Gamemode, "versus")) && gv_MapCount >= MAX_VOTE_MAPS)
-                    {
-                        if (gv_ShouldDebug)
-                            PrintToServer("[SourceVote] Survival detected, trying to create rematch...");
-
-                        char mapCode[64];
-                        GetCurrentMap(mapCode, sizeof(mapCode));
-
-                        // Get current map index
-                        int mapIndex = -1;
-                        for (int x = 0; x < gv_MapCount; x++)
-                        {
-                            if (gv_ShouldDebug)
-                                PrintToServer("[SourceVote] STRINGS DIFFERENCE: %s, %s", gv_MapCodes[x], mapCode);
-                            if (StrEqual(gv_MapCodes[x], mapCode))
-                            {
-                                mapIndex = x;
-                                break;
-                            }
-                        }
-
-                        // Check if we can find the actual map index
-                        if (mapIndex != -1)
-                        {
-                            char menuId[2];
-                            Format(menuId, sizeof(menuId), "%d", j + 1);
-
-                            if (StrEqual(gv_Gamemode, "mutation15") || StrEqual(gv_Gamemode, "scavenge") || StrEqual(gv_Gamemode, "versus"))
-                            {
-                                menu.AddItem(menuId, "Rematch");
-                            }
-                            else if (StrEqual(gv_Gamemode, "survival"))
-                            {
-                                menu.AddItem(menuId, "Keep Map");
-                            }
-                            // Replace first option with the rematch option
-                            gv_AvailableMapIndexesVotes[j] = mapIndex;
-
-                            if (gv_ShouldDebug)
-                                PrintToServer("[SourceVote] Rematch created for client: %d, map: %s", client, gv_MapNames[mapIndex]);
-                            continue;
-                        }
-                        else {
-                            if (gv_ShouldDebug)
-                                PrintToServer("[SourceVote] FAILED TO CREATE REMATCH FOR: %d", client);
-                        }
-                    }
-                }
-                else if (StrEqual("nmrih", gv_Game) || IsTF2Game()) {
                     if (gv_ShouldDebug)
-                        PrintToServer("[SourceVote] trying to create rematch...");
+                        PrintToServer("[SourceVote] Survival detected, trying to create rematch...");
 
                     char mapCode[64];
                     GetCurrentMap(mapCode, sizeof(mapCode));
@@ -2030,7 +2202,14 @@ public void InitMapVote()
                         char menuId[2];
                         Format(menuId, sizeof(menuId), "%d", j + 1);
 
-                        menu.AddItem(menuId, "Keep Map");
+                        if (StrEqual(gv_Gamemode, "mutation15") || StrEqual(gv_Gamemode, "scavenge") || StrEqual(gv_Gamemode, "versus"))
+                        {
+                            menu.AddItem(menuId, "Rematch");
+                        }
+                        else if (StrEqual(gv_Gamemode, "survival"))
+                        {
+                            menu.AddItem(menuId, "Keep Map");
+                        }
                         // Replace first option with the rematch option
                         gv_AvailableMapIndexesVotes[j] = mapIndex;
 
@@ -2044,19 +2223,85 @@ public void InitMapVote()
                     }
                 }
             }
+            else if (StrEqual("nmrih", gv_Game) || IsTF2Game()) {
+                if (gv_ShouldDebug)
+                    PrintToServer("[SourceVote] trying to create rematch...");
 
-            int index = gv_AvailableMapIndexesVotes[j];
-            if (index == -1) break;
+                char mapCode[64];
+                GetCurrentMap(mapCode, sizeof(mapCode));
 
-            char menuId[2];
-            Format(menuId, sizeof(menuId), "%d", j + 1);
+                // Get current map index
+                int mapIndex = -1;
+                for (int x = 0; x < gv_MapCount; x++)
+                {
+                    if (gv_ShouldDebug)
+                        PrintToServer("[SourceVote] STRINGS DIFFERENCE: %s, %s", gv_MapCodes[x], mapCode);
+                    if (StrEqual(gv_MapCodes[x], mapCode))
+                    {
+                        mapIndex = x;
+                        break;
+                    }
+                }
 
-            menu.AddItem(menuId, gv_MapNames[index]);
+                // Check if we can find the actual map index
+                if (mapIndex != -1)
+                {
+                    char menuId[2];
+                    Format(menuId, sizeof(menuId), "%d", j + 1);
+
+                    menu.AddItem(menuId, "Keep Map");
+                    // Replace first option with the rematch option
+                    gv_AvailableMapIndexesVotes[j] = mapIndex;
+
+                    if (gv_ShouldDebug)
+                        PrintToServer("[SourceVote] Rematch created for client: %d, map: %s", client, gv_MapNames[mapIndex]);
+                    continue;
+                }
+                else {
+                    if (gv_ShouldDebug)
+                        PrintToServer("[SourceVote] FAILED TO CREATE REMATCH FOR: %d", client);
+                }
+            }
         }
 
-        menu.Display(client, gv_SecondsToVote);
+        int index = gv_AvailableMapIndexesVotes[j];
+        if (index == -1) break;
 
-        PrintToServer("[SourceVote] Menu generated for: %d", client);
+        char menuId[2];
+        Format(menuId, sizeof(menuId), "%d", j + 1);
+
+        menu.AddItem(menuId, gv_MapNames[index]);
+    }
+
+    gv_VoteMenus[client]     = menu;
+    gv_VoteMenuShown[client] = true;
+    menu.Display(client, time);
+
+    PrintToServer("[SourceVote] Menu generated for: %d", client);
+}
+
+public void InitMapVote()
+{
+    // Replace any vote already running
+    if (gv_VoteTimer != null)
+    {
+        KillTimer(gv_VoteTimer);
+        gv_VoteTimer = null;
+    }
+    CloseVoteMenus();
+    gv_FinaleVoteActive = false;
+
+    // Get all online players
+    int onlinePlayers[MAXPLAYERS];
+    GetOnlinePlayers(onlinePlayers, sizeof(onlinePlayers));
+
+    // Send the same menu with the selected maps to each online player
+    for (int i = 0; i < sizeof(onlinePlayers); i++)
+    {
+        int client = onlinePlayers[i];
+        if (client == 0) break;
+
+        ShowVoteMenu(client, gv_SecondsToVote);
     }
 
     gv_VoteTimer = CreateTimer(float(gv_SecondsToVote + 1), VoteFinish, 0, TIMER_FLAG_NO_MAPCHANGE);
@@ -2071,6 +2316,7 @@ public int VoteMenuHandler(Menu menu, MenuAction action, int client, int param)
 
         int selection = StringToInt(info) - 1;
         gv_Votes[selection]++;
+        gv_HasVoted[client] = true;
 
         int  mapIndex = gv_AvailableMapIndexesVotes[selection];
         char chosenMapName[64];
@@ -2079,15 +2325,39 @@ public int VoteMenuHandler(Menu menu, MenuAction action, int client, int param)
         PrintToChat(client, "Voted #%d: %s", selection + 1, chosenMapName);
         PrintToServer("[SourceVote] %d voted to: %s", client, gv_MapCodes[mapIndex]);
     }
+    else if (action == MenuAction_End)
+    {
+        for (int i = 1; i <= MaxClients; i++)
+        {
+            if (gv_VoteMenus[i] == menu)
+                gv_VoteMenus[i] = null;
+        }
+        delete menu;
+    }
     return 0;
 }
 
 public Action VoteFinish(Handle timer)
 {
-    gv_VoteTimer    = null;
+    gv_VoteTimer          = null;
+
+    bool finaleVote       = gv_FinaleVoteActive;
+    gv_FinaleVoteActive   = false;
+    CloseVoteMenus();
 
     int maxVotes    = 0;
     int winnerIndex = -1;
+
+    // Only the first options are filled, the remaining ones are -1
+    int optionCount = 0;
+    while (optionCount < MAX_VOTE_MAPS && gv_AvailableMapIndexesVotes[optionCount] != -1)
+        optionCount++;
+
+    if (optionCount == 0)
+    {
+        PrintToServer("[SourceVote] No maps available to vote.");
+        return Plugin_Stop;
+    }
 
     // Find the index of the map with the highest votes
     for (int i = 0; i < MAX_VOTE_MAPS; i++)
@@ -2113,7 +2383,7 @@ public Action VoteFinish(Handle timer)
             }
             else {
                 // Choose a random index from the selected maps for voting
-                winnerIndex = GetRandomInt(0, MAX_VOTE_MAPS - 1);
+                winnerIndex = GetRandomInt(0, optionCount - 1);
             }
         }
         else if (StrEqual("nmrih", gv_Game) || IsTF2Game())
@@ -2122,7 +2392,7 @@ public Action VoteFinish(Handle timer)
         }
         else {
             // Choose a random index from the selected maps for voting
-            winnerIndex = GetRandomInt(0, MAX_VOTE_MAPS - 1);
+            winnerIndex = GetRandomInt(0, optionCount - 1);
         }
 
         PrintToServer("[SourceVote] Random map selected: %d", winnerIndex);
@@ -2180,7 +2450,13 @@ public Action VoteFinish(Handle timer)
     else if (StrEqual(gv_Gamemode, "coop") || StrEqual(gv_Gamemode, "realism"))
     {
         // Wait for the finale cinematic to end
-        CreateTimer(gv_FinaleChangeDelay, VoteChangeLevelTimer);
+        float delay = gv_FinaleChangeDelay;
+
+        // The finale vote ends when the cinematic starts, so also wait the time a timed vote would take
+        if (finaleVote)
+            delay += float(gv_SecondsToVote + 1);
+
+        CreateTimer(delay, VoteChangeLevelTimer);
     }
     else {
         CreateTimer(2.0, VoteChangeLevelTimer);
@@ -2213,7 +2489,7 @@ public Action VoteChangeLevelScavengeTimer(Handle timer)
 stock void GetOnlinePlayers(int[] onlinePlayers, int playerSize)
 {
     int arrayIndex = 0;
-    for (int i = 1; i < MaxClients; i += 1)
+    for (int i = 1; i <= MaxClients; i += 1)
     {
         if (arrayIndex >= playerSize)
         {

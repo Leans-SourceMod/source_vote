@@ -6,6 +6,7 @@
 Creates map vote system when coop/versus/survival/survivalversus ends
 
 - ``startvote`` start voting system only admins with the flag "g"
+- ``!mapvote`` open the map vote menu while a vote is running, each player can vote once
 - ``sm_cvar sourceVoteVoteFile "addons/sourcemod/configs/source_vote.cfg"`` change the vote file.
 - ``sm_cvar sourceVoteSecondsToVote 10`` change the seconds to vote for a map.
 - ``sm_cvar sourceVoteFinaleChangeDelay 2`` change the seconds to wait before changing map after the vote ends (L4D2 coop/realism).
@@ -14,6 +15,16 @@ To disable: ``sm_cvar sourceVoteDisableMapVote 1``
 
 ### How it works
 - After the end of the round the server will ask for a map vote, the maps to vote is randomly selected between the map list.
+- In left 4 dead 2 coop/realism the menu is shown when the rescue vehicle is ready or the escape starts, and the vote stays open until the survivors win. If they lose the vote is cancelled. After winning the map changes in ``sourceVoteSecondsToVote`` + 1 + ``sourceVoteFinaleChangeDelay`` seconds.
+- In gauntlet finales (except The Parish) and in the maps from ``earlyVoteMaps`` the vote opens earlier, without showing the menu, players need to type ``!mapvote``.
+- ``earlyVoteMaps`` is an optional section in the vote file, the vote opens when the survivors leave the safe area. If the section is missing only ``c7m3_port`` is used:
+```
+"earlyVoteMaps"
+{
+    "0"  "c7m3_port"
+}
+```
+- To see which finale events a map fires use ``sm_cvar sourceVoteDebug 1`` and ``sourcevotereload``, then check the server console for ``[SourceVote-Finale]``.
 - Most voted map of course will be selected.
 - For left 4 dead 2, if no maps are voted in survival will remain on the same map, otherwises a random will be selected
 - No more room in hell, if no maps are voted will remain on the same map
