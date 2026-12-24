@@ -38,6 +38,7 @@ char   gv_BanPath[PLATFORM_MAX_PATH];
 char   gv_VotePath[PLATFORM_MAX_PATH];
 char   gv_ReportPath[PLATFORM_MAX_PATH];
 int    gv_SecondsToVote                  = 10;
+float  gv_FinaleChangeDelay              = 2.0;
 bool   gv_DisableMapVote                 = false;
 bool   gv_DisableAdminVoteKickProtection = false;
 bool   gv_DisableBackToLobbyProtection   = false;
@@ -55,6 +56,7 @@ ConVar g_VotePath;
 ConVar g_BanFilePath;
 ConVar g_ReportFilePath;
 ConVar g_SecondsToVote;
+ConVar g_FinaleChangeDelay;
 ConVar g_DisableMapVote;
 ConVar g_DisableAdminVoteKickProtection;
 ConVar g_DisableBackToLobbyProtection;
@@ -83,6 +85,9 @@ void   ReadVariables()
 
     gv_SecondsToVote = g_SecondsToVote.IntValue;
     PrintToServer("[SourceVote] Seconds to Vote: %d", gv_SecondsToVote);
+
+    gv_FinaleChangeDelay = g_FinaleChangeDelay.FloatValue;
+    PrintToServer("[SourceVote] Finale change delay seconds: %f", gv_FinaleChangeDelay);
 
     GetGameFolderName(gv_Game, sizeof(gv_Game));
 
@@ -733,6 +738,17 @@ public void OnPluginStart()
         "sourceVoteSecondsToVote",
         "10",    // default value
         "Seconds To Vote",
+        FCVAR_NONE,
+        true,    // has min
+        0.0,     // min value
+        true,    // has max
+        999.0    // max value
+    );
+
+    g_FinaleChangeDelay = CreateConVar(
+        "sourceVoteFinaleChangeDelay",
+        "2",    // default value
+        "Seconds to wait before changing map after the vote ends (L4D2 coop/realism)",
         FCVAR_NONE,
         true,    // has min
         0.0,     // min value
@@ -2160,6 +2176,11 @@ public Action VoteFinish(Handle timer)
             SetNextMap(gv_VotedMapCode);
             PrintToServer("[SourceVote] TF2 next map set to: %s", gv_VotedMapCode);
         }
+    }
+    else if (StrEqual(gv_Gamemode, "coop") || StrEqual(gv_Gamemode, "realism"))
+    {
+        // Wait for the finale cinematic to end
+        CreateTimer(gv_FinaleChangeDelay, VoteChangeLevelTimer);
     }
     else {
         CreateTimer(2.0, VoteChangeLevelTimer);

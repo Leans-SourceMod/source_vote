@@ -8,6 +8,7 @@ Creates map vote system when coop/versus/survival/survivalversus ends
 - ``startvote`` start voting system only admins with the flag "g"
 - ``sm_cvar sourceVoteVoteFile "addons/sourcemod/configs/source_vote.cfg"`` change the vote file.
 - ``sm_cvar sourceVoteSecondsToVote 10`` change the seconds to vote for a map.
+- ``sm_cvar sourceVoteFinaleChangeDelay 2`` change the seconds to wait before changing map after the vote ends (L4D2 coop/realism).
 
 To disable: ``sm_cvar sourceVoteDisableMapVote 1``
 
@@ -93,6 +94,8 @@ To disable: ``sm_cvar sourceVoteDisableGriefingVote 1``
 - > Minutes between !report chat reminders
 - sourceVoteSecondsToVote
 - > Seconds to vote for a map
+- sourceVoteFinaleChangeDelay
+- > Seconds to wait before changing map after the vote ends (L4D2 coop/realism)
 - sourceVoteDisableMapVote
 - > Disable map vote system
 - sourceVoteDisableAdminVoteKickProtection
